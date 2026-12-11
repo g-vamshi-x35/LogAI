@@ -1,12 +1,11 @@
-<!-- LogAI deployment update -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>LogAI — Smart Log Analyzer</title>
-    <link rel="stylesheet" href="./style.css">
-    <script src="./app.js"></script>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/app.js" defer></script>
 </head>
 <body>
 
@@ -22,7 +21,7 @@
             <h2>📂 Upload Your Log File</h2>
             <p>Click to select your log file</p>
             <input type="file" id="fileInput" accept=".log,.txt" multiple>
-            <button onclick="analyzeLog()">🔍 Analyze Log</button>
+            <button id="analyzeBtn" type="button">🔍 Analyze Log</button>
         </div>
 
         <div class="loading" id="loading">
@@ -33,8 +32,12 @@
             <h2>📊 Analysis Results</h2>
             <div id="aiResponse"></div>
         </div>
+
+        <div class="results history" id="history">
+            <h2>🕘 Recent Analyses</h2>
+            <div id="historyList"></div>
+        </div>
     </main>
 
-    <script src="/static/app.js"></script>
 </body>
 </html>

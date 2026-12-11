@@ -1,39 +1,81 @@
-from fastapi import FastAPI, UploadFile, File
+import logging
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
-from database import logs_collection, reports_collection
-from ai import analyze_log
 
-app = FastAPI(title="LogAI", version="1.0")
+from backend.ai import analyze_log
+from backend.database import recent_logs, save_log
 
-# Allow frontend to talk to backend
+logger = logging.getLogger("logai")
+
+PUBLIC_DIR = Path(__file__).resolve().parent.parent / "public"
+# Vercel rejects request bodies over 4.5 MB.
+MAX_UPLOAD_BYTES = 4 * 1024 * 1024
+
+app = FastAPI(title="LogAI", version="1.1")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=os.getenv("CORS_ORIGINS", "*").split(","),
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Serve frontend files
-app.mount("/static", StaticFiles(directory="../frontend"), name="static")
 
-@app.get("/")
-def home():
-    return FileResponse("../frontend/index.html")
-
-@app.get("/health")
+@app.get("/api/health")
 def health():
     return {"status": "LogAI is running ✅"}
 
-@app.post("/analyze")
+
+@app.post("/api/analyze")
 async def analyze(file: UploadFile = File(...)):
     contents = await file.read()
-    log_text = contents.decode("utf-8")
-    analysis = analyze_log(log_text)
-    logs_collection.insert_one({
-        "filename": file.filename,
-        "log_text": log_text,
-        "analysis": analysis
-    })
-    return {"analysis": analysis}
+    if not contents:
+        raise HTTPException(status_code=400, detail="The file is empty.")
+    if len(contents) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File is too large (max 4 MB).")
+
+    log_text = contents.decode("utf-8", errors="replace")
+
+    try:
+        analysis = analyze_log(log_text)
+    except Exception as exc:
+        logger.exception("AI analysis failed")
+        raise HTTPException(status_code=502, detail=f"AI analysis failed: {exc}")
+
+    saved = True
+    try:
+        save_log(file.filename or "unnamed.log", log_text, analysis)
+    except Exception:
+        # Still return the analysis even if the database write fails.
+        logger.exception("Saving to Supabase failed")
+        saved = False
+
+    return {"filename": file.filename, "analysis": analysis, "saved": saved}
+
+
+@app.get("/api/logs")
+def list_logs(limit: int = 20):
+    try:
+        return {"logs": recent_logs(max(1, min(limit, 100)))}
+    except Exception as exc:
+        logger.exception("Reading from Supabase failed")
+        raise HTTPException(status_code=500, detail=f"Database error: {exc}")
+
+
+# Local development only: on Vercel, files in public/ are served by the CDN.
+if not os.getenv("VERCEL"):
+
+    @app.get("/", include_in_schema=False)
+    def home():
+        return FileResponse(PUBLIC_DIR / "index.html")
+
+    @app.get("/{name}", include_in_schema=False)
+    def static_file(name: str):
+        path = (PUBLIC_DIR / name).resolve()
+        if path.parent != PUBLIC_DIR or not path.is_file():
+            raise HTTPException(status_code=404)
+        return FileResponse(path)
